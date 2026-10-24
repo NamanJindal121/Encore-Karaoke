@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { AudioLines, Library as LibraryIcon, Search as SearchIcon } from 'lucide-react'
 import { api, isBusy, type JobState, type SearchResult, type Song } from './api'
 import { KaraokeEngine } from './audio/engine'
+import { WorkerOnlineContext } from './workerStatus'
 import { BrandMark } from './components/BrandMark'
 import { Player } from './components/Player'
 import { ProcessingCard } from './components/ProcessingCard'
@@ -120,6 +121,15 @@ export default function App() {
   )
   watchRef.current = watch
 
+  // Hosted mode: is the laptop's GPU worker connected? A tiny request every 15 s, no rendering cost.
+  const [workerOnline, setWorkerOnline] = useState(true)
+  useEffect(() => {
+    const check = () => api.status().then((s) => setWorkerOnline(s.worker_online)).catch(() => {})
+    check()
+    const id = window.setInterval(check, 15000)
+    return () => window.clearInterval(id)
+  }, [])
+
   const browse = (t: Tab) => {
     setTab(t)
     setView('browse')
@@ -235,6 +245,7 @@ export default function App() {
   const stage = view === 'stage' && !!current && !focus
 
   return (
+    <WorkerOnlineContext.Provider value={workerOnline}>
     <div className={`app${playing ? ' is-playing' : ''}${stage ? ' is-stage' : ''}`}>
       <header className="topbar">
         <div className="brand">
@@ -342,5 +353,6 @@ export default function App() {
         )}
       </main>
     </div>
+    </WorkerOnlineContext.Provider>
   )
 }

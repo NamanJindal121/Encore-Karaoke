@@ -67,17 +67,17 @@ def title_segments(title: str) -> list[str]:
 def _get(path: str, **params) -> dict | list | None:
     url = f"{LRCLIB}/{path}?{urllib.parse.urlencode({k: v for k, v in params.items() if v})}"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    for attempt in range(4):
+    for attempt in range(5):
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return None
-            if e.code not in (429, 500, 502, 503, 504) or attempt == 3:
+            if e.code not in (429, 500, 502, 503, 504) or attempt == 4:
                 raise
         except (urllib.error.URLError, TimeoutError):
-            if attempt == 3:
+            if attempt == 4:
                 raise
         time.sleep(1.5 * 2**attempt)
 
@@ -123,8 +123,16 @@ def find_lrclib(title: str, channel: str | None, duration: float | None, info: d
         queries.append({"track_name": seg})
 
     unique = list({json.dumps(q, sort_keys=True): q for q in queries if q.get("track_name")}.values())
+    def search(q: dict) -> list:
+        # One failed search (LRCLIB answers 503 under load) mustn't sink the others.
+        try:
+            return _get("search", **q) or []
+        except Exception as e:  # noqa: BLE001
+            log.warning("LRCLIB search %s failed: %s", q, e)
+            return []
+
     with ThreadPoolExecutor(max_workers=4) as pool:
-        responses = list(pool.map(lambda q: _get("search", **q) or [], unique))
+        responses = list(pool.map(search, unique))
 
     scored: dict[int, tuple[float, dict]] = {}
     for found in responses:

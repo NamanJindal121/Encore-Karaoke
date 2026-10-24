@@ -22,6 +22,14 @@ CREATE TABLE IF NOT EXISTS songs (
 """
 
 TERMINAL = ("ready", "error")
+IN_FLIGHT = ("downloading", "separating", "encoding", "lyrics")
+
+# Columns added after the first release; created on startup when missing.
+# lyrics_pending: 0 = none, 1 = lyrics-only job queued, 2 = claimed by a worker.
+MIGRATIONS = {
+    "lyrics_pending": "ALTER TABLE songs ADD COLUMN lyrics_pending INTEGER NOT NULL DEFAULT 0",
+    "lyrics_claimed_at": "ALTER TABLE songs ADD COLUMN lyrics_claimed_at REAL",
+}
 
 
 @contextmanager
@@ -36,15 +44,28 @@ def connect():
             conn.close()
 
 
-def init():
+def init(role: str = "all"):
     with connect() as conn:
         conn.executescript(SCHEMA)
-        # Anything mid-flight when the server died will never finish.
-        conn.execute(
-            "UPDATE songs SET status='error', error='Interrupted — retry to process again', updated_at=? "
-            "WHERE status NOT IN ('ready', 'error')",
-            (time.time(),),
-        )
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(songs)")}
+        for name, ddl in MIGRATIONS.items():
+            if name not in columns:
+                conn.execute(ddl)
+        if role == "server":
+            # Jobs live in the database and a remote worker redoes anything it didn't finish.
+            conn.execute(
+                f"UPDATE songs SET status='queued', updated_at=? WHERE status IN ({','.join('?' * len(IN_FLIGHT))})",
+                (time.time(), *IN_FLIGHT),
+            )
+            conn.execute("UPDATE songs SET lyrics_pending=1 WHERE lyrics_pending=2")
+        else:
+            # The in-process worker died with the server; those jobs will never finish.
+            conn.execute(
+                "UPDATE songs SET status='error', error='Interrupted — retry to process again', updated_at=? "
+                "WHERE status NOT IN ('ready', 'error')",
+                (time.time(),),
+            )
+            conn.execute("UPDATE songs SET lyrics_pending=0")
 
 
 def get(song_id: str) -> dict | None:
@@ -88,6 +109,51 @@ def set_status(song_id: str, status: str, error: str | None = None):
             "UPDATE songs SET status=?, error=?, updated_at=? WHERE id=?",
             (status, error, time.time(), song_id),
         )
+
+
+def touch(song_id: str):
+    """Mark a job as alive (a worker reported progress)."""
+    with connect() as conn:
+        conn.execute("UPDATE songs SET updated_at=? WHERE id=?", (time.time(), song_id))
+
+
+def set_lyrics_pending(song_id: str, pending: bool):
+    with connect() as conn:
+        conn.execute("UPDATE songs SET lyrics_pending=?, lyrics_claimed_at=NULL WHERE id=?", (int(pending), song_id))
+
+
+def claim_job(stale_after: float) -> tuple[str, dict] | None:
+    """Atomically hand the oldest waiting job to a worker: ("song" | "lyrics", song row).
+
+    Jobs a worker claimed but stopped reporting on (laptop asleep, crash) for stale_after
+    seconds go back in the queue first.
+    """
+    now = time.time()
+    with connect() as conn:
+        conn.execute(
+            f"UPDATE songs SET status='queued' WHERE status IN ({','.join('?' * len(IN_FLIGHT))}) AND updated_at < ?",
+            (*IN_FLIGHT, now - stale_after),
+        )
+        conn.execute(
+            "UPDATE songs SET lyrics_pending=1 WHERE lyrics_pending=2 AND lyrics_claimed_at < ?",
+            (now - stale_after,),
+        )
+        row = conn.execute("SELECT * FROM songs WHERE status='queued' ORDER BY updated_at LIMIT 1").fetchone()
+        if row:
+            conn.execute("UPDATE songs SET status='downloading', error=NULL, updated_at=? WHERE id=?", (now, row["id"]))
+            return "song", dict(row)
+        row = conn.execute(
+            "SELECT * FROM songs WHERE lyrics_pending=1 AND status='ready' ORDER BY updated_at LIMIT 1"
+        ).fetchone()
+        if row:
+            conn.execute("UPDATE songs SET lyrics_pending=2, lyrics_claimed_at=? WHERE id=?", (now, row["id"]))
+            return "lyrics", dict(row)
+    return None
+
+
+def touch_lyrics_claim(song_id: str):
+    with connect() as conn:
+        conn.execute("UPDATE songs SET lyrics_claimed_at=? WHERE id=? AND lyrics_pending=2", (time.time(), song_id))
 
 
 def delete(song_id: str):

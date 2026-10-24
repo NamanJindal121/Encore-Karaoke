@@ -3,6 +3,14 @@ import shutil
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
+
+# "all": one machine searches, processes and serves (local development).
+# "server": the always-on host; it serves the app and queues jobs, and a remote worker
+# (python -m app.worker on a GPU machine) claims and processes them.
+ROLE = os.environ.get("KARAOKE_ROLE", "all")
+WORKER_TOKEN = os.environ.get("KARAOKE_WORKER_TOKEN", "")
+# Built frontend (npm run build), served at / when present.
+STATIC_DIR = Path(os.environ.get("KARAOKE_STATIC_DIR", ROOT_DIR / "frontend" / "dist"))
 LIBRARY_DIR = Path(os.environ.get("KARAOKE_LIBRARY_DIR", ROOT_DIR / "library"))
 DB_PATH = Path(os.environ.get("KARAOKE_DB", ROOT_DIR / "library.db"))
 MODEL_DIR = Path(os.environ.get("KARAOKE_MODEL_DIR", Path.home() / ".cache" / "audio-separator"))

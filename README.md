@@ -51,6 +51,37 @@ cd backend  && uv run uvicorn app.main:app --port 8000
 cd frontend && npm run dev
 ```
 
+## Hosting (VM + laptop GPU)
+
+The app can live on an always-on server, reachable at one URL from any device, while new songs are still processed on the laptop's GPU:
+
+```
+Browser ──HTTPS + password──► Server (Caddy → Encore, KARAOKE_ROLE=server)
+                              app, library, search, lyric edits, job queue
+                                    ▲  claims jobs, reports progress, uploads results
+Laptop ─────────────────────────────┘  python -m app.worker: YouTube download,
+                                       separation and lyrics on the GPU
+```
+
+The server never downloads from YouTube (cloud IPs get blocked) and needs no GPU. Songs requested while the laptop is off wait in the queue; the app shows **Waiting for laptop** until the worker connects. A job the worker stops reporting on for 3 minutes goes back in the queue.
+
+**Server** (Ubuntu, set up once): the app lives in `~/encore` and runs as the systemd service in [`deploy/encore.service`](deploy/encore.service). `~/encore/server.env` holds `KARAOKE_ROLE=server` and `KARAOKE_WORKER_TOKEN`. Caddy ([`deploy/Caddyfile.example`](deploy/Caddyfile.example)) provides HTTPS via Let's Encrypt on an `sslip.io` hostname and a password for everything except the worker's token-checked `/api/worker/*` paths. Ports 80 and 443 must be open in both the cloud firewall and the server's own.
+
+**Deploying changes** from the laptop:
+
+```bash
+./scripts/deploy.sh            # build the frontend, sync code, restart the server
+./scripts/deploy.sh --library  # also copy library/ and library.db (first time)
+```
+
+**Worker** on the laptop: `backend/worker.env` (git-ignored) holds `KARAOKE_SERVER_URL` and `KARAOKE_WORKER_TOKEN`. Then:
+
+```bash
+./scripts/worker.sh
+```
+
+On x86 machines `uv sync` installs the GPU stack; on the ARM server it's skipped automatically, so the server install stays small.
+
 ## Using it
 
 1. Type in the search box. Results appear as you type.

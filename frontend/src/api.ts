@@ -84,6 +84,7 @@ export const api = {
   search: (q: string, signal?: AbortSignal) =>
     request<SearchResult[]>(`/api/search?q=${encodeURIComponent(q)}`, { signal }),
   library: () => request<Song[]>('/api/songs'),
+  status: () => request<{ role: string; worker_online: boolean }>('/api/status'),
   song: (id: string) => request<Song>(`/api/songs/${id}`),
   create: (r: Pick<SearchResult, 'id' | 'title' | 'channel' | 'duration' | 'thumbnail'>) =>
     request<Song>('/api/songs', {

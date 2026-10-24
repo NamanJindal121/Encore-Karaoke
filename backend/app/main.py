@@ -9,21 +9,29 @@ from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, jobs, search
+from . import db, jobs, search, worker_api
 from .pipeline import lyrics
-from .config import LIBRARY_DIR, MAX_DURATION_SEC
+from .config import LIBRARY_DIR, MAX_DURATION_SEC, ROLE, STATIC_DIR
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    db.init()
-    jobs.start_worker()
+    db.init(ROLE)
+    if ROLE == "all":
+        jobs.start_worker()
     yield
 
 
 app = FastAPI(title="Karaoke", lifespan=lifespan)
+app.include_router(worker_api.router)
+
+
+@app.get("/api/status")
+def api_status():
+    # In server mode new songs need the remote worker; the UI says so when it's offline.
+    return {"role": ROLE, "worker_online": ROLE == "all" or worker_api.worker_online()}
 
 
 def _song_payload(song: dict) -> dict:
@@ -149,3 +157,7 @@ async def api_events(song_id: str):
 
 
 app.mount("/media", StaticFiles(directory=LIBRARY_DIR), name="media")
+
+# The built frontend, so one server (and one URL) is all it takes. Mounted last: API routes win.
+if STATIC_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="app")

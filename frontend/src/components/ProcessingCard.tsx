@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react'
 import { STAGE_LABEL, type JobState, type SearchResult } from '../api'
 import { ProgressRing } from './ProgressRing'
+import { useWorkerOnline, WAITING_LABEL } from '../workerStatus'
 
 interface Props {
   item: Pick<SearchResult, 'id' | 'title' | 'channel' | 'thumbnail'>
@@ -14,6 +15,8 @@ export function ProcessingCard({ item, job, onBack, onRetry }: Props) {
   const status = job?.status ?? 'queued'
   const failed = status === 'error'
   const indeterminate = status === 'queued'
+  const workerOnline = useWorkerOnline()
+  const waiting = status === 'queued' && !workerOnline
 
   return (
     <section className="processing card">
@@ -43,7 +46,8 @@ export function ProcessingCard({ item, job, onBack, onRetry }: Props) {
             <ProgressRing size={96} progress={job?.progress ?? 0} indeterminate={indeterminate} />
             {!indeterminate && <span className="processing__pct">{Math.round((job?.progress ?? 0) * 100)}%</span>}
           </div>
-          <div className="processing__stage">{STAGE_LABEL[status]}</div>
+          <div className="processing__stage">{waiting ? WAITING_LABEL : STAGE_LABEL[status]}</div>
+          {waiting && <p className="processing__hint">It starts as soon as your laptop is on.</p>}
           <button className="link-btn" onClick={onBack}>
             Back to search
           </button>

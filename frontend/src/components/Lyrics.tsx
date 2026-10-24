@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { Minus, Plus, RefreshCw } from 'lucide-react'
 import type { LyricLine, Lyrics as LyricsData, LyricsStatus } from '../api'
 import type { KaraokeEngine } from '../audio/engine'
+import { useWorkerOnline } from '../workerStatus'
 
 interface Props {
   engine: KaraokeEngine
@@ -51,6 +52,7 @@ function loadOffset(id: string | null) {
 
 export function Lyrics({ engine, songId, lyrics, status, progress, onRetry, onEditLine }: Props) {
   const lines = lyrics?.lines ?? NO_LINES
+  const workerOnline = useWorkerOnline()
   const [offset, setOffset] = useState(0)
   const [current, setCurrent] = useState(-1)
   // During an intro or break, the index of the line the "♪" countdown row sits above.
@@ -197,7 +199,9 @@ export function Lyrics({ engine, songId, lyrics, status, progress, onRetry, onEd
     body = (
       <div className="lyrics__msg">
         <span className="spinner" />
-        Syncing lyrics{progress > 0 ? ` · ${Math.round(progress * 100)}%` : '…'}
+        {workerOnline || progress > 0
+          ? `Syncing lyrics${progress > 0 ? ` · ${Math.round(progress * 100)}%` : '…'}`
+          : 'Lyrics will sync when your laptop is on'}
       </div>
     )
   } else if (!lines.length) {

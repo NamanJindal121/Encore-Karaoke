@@ -1,0 +1,18 @@
+# /etc/caddy/Caddyfile on the hosting server. HTTPS (Let's Encrypt) is automatic.
+# sslip.io turns the IP into a hostname (203.0.113.10 -> 203-0-113-10.sslip.io), so no domain is needed.
+203-0-113-10.sslip.io {  # your server IP with dashes
+	# The laptop's GPU worker authenticates with its own token, checked by the app.
+	@worker path /api/worker/*
+	handle @worker {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Everything else (the app, songs, audio) is behind a password.
+	# Hash a new password with: caddy hash-password --plaintext 'your-password'
+	handle {
+		basicauth {
+			naman HASH_GOES_HERE
+		}
+		reverse_proxy 127.0.0.1:8000
+	}
+}

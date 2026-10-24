@@ -812,6 +812,12 @@ h3 {
   color: var(--sky);
 }
 
+.processing__hint {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .processing__error {
   margin-top: 16px;
   color: #fecaca;

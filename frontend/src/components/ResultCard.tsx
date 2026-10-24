@@ -1,6 +1,7 @@
 import { AlertCircle, Check, Play, Sparkles, Trash2, RefreshCw } from 'lucide-react'
 import { formatTime, isBusy, STAGE_LABEL, type JobState, type SearchResult } from '../api'
 import { ProgressRing } from './ProgressRing'
+import { useWorkerOnline, WAITING_LABEL } from '../workerStatus'
 
 interface Props {
   item: Pick<SearchResult, 'id' | 'title' | 'channel' | 'duration' | 'thumbnail'> & { too_long?: boolean }
@@ -13,6 +14,8 @@ interface Props {
 
 export function ResultCard({ item, job, isCurrent, onMake, onPlay, onDelete }: Props) {
   const status = job?.status ?? null
+  const workerOnline = useWorkerOnline()
+  const waiting = status === 'queued' && !workerOnline
   const busy = isBusy(status)
 
   let action
@@ -32,7 +35,7 @@ export function ResultCard({ item, job, isCurrent, onMake, onPlay, onDelete }: P
           indeterminate={status === 'queued' || status === 'encoding'}
         />
         <div className="job__text">
-          <span>{STAGE_LABEL[status!]}</span>
+          <span>{waiting ? WAITING_LABEL : STAGE_LABEL[status!]}</span>
           {status !== 'queued' && <span className="job__pct">{Math.round(job!.progress * 100)}%</span>}
         </div>
       </div>

@@ -35,7 +35,7 @@ def main():
     db.upsert({"id": video_id, "title": info.get("title"), "channel": info.get("channel"),
                "duration": info.get("duration"), "thumbnail": info.get("thumbnail"), "status": "queued"})
     t0 = time.time()
-    jobs.process(video_id)
+    jobs.run_song(db.get(video_id), jobs.song_dir(video_id), lambda status, progress: None)
     db.set_status(video_id, "ready")
     print(f"Done in {time.time() - t0:.1f}s → {jobs.song_dir(video_id)}")
 

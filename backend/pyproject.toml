@@ -2,18 +2,20 @@
 name = "karaoke-backend"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
+# The GPU processing stack only installs on x86 (the laptop that runs the worker). The ARM server
+# that hosts the app needs just the web side: it never separates or transcribes audio itself.
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "yt-dlp",
-    "audio-separator[gpu]>=0.30",
-    "torch>=2.5",
-    "torchaudio",
     "numpy",
-    "soundfile",
-    "audioread",
-    "stable-ts>=2.17",
-    "faster-whisper>=1.1",
+    "audio-separator[gpu]>=0.30; platform_machine == 'x86_64'",
+    "torch>=2.5; platform_machine == 'x86_64'",
+    "torchaudio; platform_machine == 'x86_64'",
+    "soundfile; platform_machine == 'x86_64'",
+    "audioread; platform_machine == 'x86_64'",
+    "stable-ts>=2.17; platform_machine == 'x86_64'",
+    "faster-whisper>=1.1; platform_machine == 'x86_64'",
 ]
 
 [tool.uv.sources]
