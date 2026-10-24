@@ -20,6 +20,7 @@ const NO_LINES: LyricLine[] = []
 const GAP_SEC = 4
 
 const SOURCE_LABEL: Record<LyricsData['source'], string | null> = {
+  kugou: null,
   'lrclib-aligned': null,
   lrclib: 'Line timing',
   whisper: 'Auto-transcribed',

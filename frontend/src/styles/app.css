@@ -771,8 +771,8 @@ h3 {
 }
 
 .processing__art {
-  width: 100%;
-  aspect-ratio: 16 / 9;
+  width: 200px;
+  aspect-ratio: 1;
   border-radius: var(--radius-lg);
   object-fit: cover;
   border: 1px solid var(--border-strong);
@@ -922,7 +922,7 @@ h3 {
 
 .result {
   display: grid;
-  grid-template-columns: 148px 1fr auto;
+  grid-template-columns: 88px 1fr auto;
   align-items: center;
   gap: 18px;
   padding: 10px 14px 10px 10px;
@@ -955,10 +955,11 @@ h3 {
   to { background-position: -200% 0; }
 }
 
+/* Square: song results carry album art. Older video thumbnails are cropped to the centre. */
 .result__thumb {
   position: relative;
-  width: 148px;
-  aspect-ratio: 16 / 9;
+  width: 88px;
+  aspect-ratio: 1;
   border-radius: 10px;
   overflow: hidden;
   background: var(--elevated);
@@ -1012,10 +1013,15 @@ h3 {
   text-overflow: ellipsis;
 }
 
+.result__album { color: var(--faint); }
+
 .result__channel {
   margin: 3px 0 0;
   color: var(--muted);
   font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .result__error {
@@ -1081,7 +1087,7 @@ h3 {
   .transport__time { display: none; }
   .lyric, .app.is-stage .lyric { font-size: 16px; }
   .lyric.is-current, .app.is-stage .lyric.is-current { font-size: 22px; }
-  .result { grid-template-columns: 96px 1fr; }
-  .result__thumb { width: 96px; }
+  .result { grid-template-columns: 64px 1fr; }
+  .result__thumb { width: 64px; }
   .result__actions { grid-column: 1 / -1; justify-content: flex-end; }
 }

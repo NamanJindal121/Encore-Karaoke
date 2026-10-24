@@ -1,6 +1,6 @@
 # Encore — Karaoke Studio
 
-Search any song on YouTube and get a karaoke version with two tracks, **vocals** and **instrumental**. Each track has its own waveform and volume slider. Vocals start muted, and synced lyrics highlight word by word as the song plays.
+Search any song (YouTube Music's song catalogue) and get a karaoke version with two tracks, **vocals** and **instrumental**. Each track has its own waveform and volume slider. Vocals start muted, and synced lyrics highlight word by word as the song plays.
 
 The first time you pick a song, it's downloaded and the vocals are separated on your GPU. The two tracks are saved to a local library, so after that the song plays instantly.
 
@@ -71,7 +71,8 @@ The server never downloads from YouTube (cloud IPs get blocked) and needs no GPU
 
 ```bash
 ./scripts/deploy.sh            # build the frontend, sync code, restart the server
-./scripts/deploy.sh --library  # also copy library/ and library.db (first time)
+./scripts/deploy.sh --library  # also copy library/ and library.db (first time only)
+./scripts/sync-library.sh      # two-way merge of songs made on either side (never deletes)
 ```
 
 **Worker** on the laptop: `backend/worker.env` (git-ignored) holds `KARAOKE_SERVER_URL` and `KARAOKE_WORKER_TOKEN`. Then:
@@ -84,7 +85,7 @@ On x86 machines `uv sync` installs the GPU stack; on the ARM server it's skipped
 
 ## Using it
 
-1. Type in the search box. Results appear as you type.
+1. Type a song or artist in the search box. Results appear as you type: only real songs, from YouTube Music's Songs catalogue (no jukeboxes, mixes or re-uploads), with artists, album and length.
 2. Click **Make karaoke** on a result. Search steps aside for a card showing that song's progress and each stage: Downloading, Separating vocals, Finalizing, then Syncing lyrics.
 3. When it's ready, the song loads paused and takes over the screen, with lyrics filling the space below the waveforms. Vocals are muted, so drag the left slider on the Vocals lane up to hear them. **Search** or **Library** in the header (or Ctrl+K) switches to browsing; **Now playing** brings the player back.
 4. Click or drag on either waveform to seek.
@@ -102,7 +103,7 @@ On x86 machines `uv sync` installs the GPU stack; on the ARM server it's skipped
 
 ```
 Browser (React + Vite) ──/api, /media──> FastAPI (:8000)
-                                           ├─ search   → yt-dlp YouTube search (metadata only)
+                                           ├─ search   → YouTube Music songs search (ytmusicapi)
                                            ├─ worker   → download → separate (GPU) → encode → waveform peaks → lyrics (GPU)
                                            ├─ SQLite   → library.db (song info + status)
                                            └─ /media   → library/<videoId>/{vocals,instrumental}.m4a, peaks.json, lyrics.json
@@ -111,12 +112,13 @@ Browser (React + Vite) ──/api, /media──> FastAPI (:8000)
 - **Separation:** done by [audio-separator](https://github.com/nomadkaraoke/python-audio-separator) with the BS-RoFormer model (`model_bs_roformer_ep_317_sdr_12.9755.ckpt`). The model loads onto the GPU once, when the server starts. Songs are processed one at a time.
 - **Caching:** the YouTube video ID is the cache key. Asking for a song that's already processed returns it immediately. Asking for one that's already processing hands back the job in progress instead of starting another.
 - **Lyrics:**
-  - The lyrics text comes from [LRCLIB](https://lrclib.net), a free synced-lyrics database. The backend searches it with each part of the video title (YouTube titles like "Song - Movie | Actor | Singer" vary a lot), then scores matches by track name, artist and duration.
+  - **Kugou first.** [Kugou](https://www.kugou.com) lyrics (KRC format) carry timing for every word. They're used only when Kugou has this exact recording: same song, a shared artist, length within ±2 s. Kugou's timestamps run slightly late, so each song is shifted by an offset measured from where singing actually starts in the separated vocals (typically −0.2 to −0.4 s). No Whisper is needed, so lyrics take a couple of seconds.
+  - Otherwise, the lyrics text comes from [LRCLIB](https://lrclib.net), a free synced-lyrics database. The backend searches it with each part of the video title (YouTube titles like "Song - Movie | Actor | Singer" vary a lot), then scores matches by track name, artist and duration.
   - Entries with scraped junk (lines in a different script from the rest) are skipped.
   - **Same cut as the video** (LRCLIB's duration matches within 3 s): LRCLIB's line timings are used as they are, and no line is dropped. [Whisper](https://github.com/SYSTRAN/faster-whisper) large-v3, through [stable-ts](https://github.com/jianfch/stable-ts), times the words of each line inside that line's own short audio window, so it can't drift into another verse. When Whisper can't place a line, for example romanized Hindi, its words are spread across the moments the separated vocals are actually singing.
   - **Different cut** (video edits, album vs film versions): the whole lyric is aligned once. Lines Whisper is confident about become anchors, runs of anchors with the same time shift become stretches, and the other lines are placed with their stretch's shift. Lines inside a section cut from the video are dropped.
   - If LRCLIB has nothing, Whisper transcribes the vocals itself, and the panel labels the result **Auto-transcribed**.
-  - Lyrics show in whatever script the source uses, e.g. Devanagari for many Hindi songs. Versions in Devanagari or Latin script are preferred over Arabic-script ones, and Whisper transcribes Hindi/Urdu audio in Devanagari.
+  - Script preference: romanized (Hinglish/Latin) versions are preferred, then Devanagari, then Arabic script. Any version that lines up with the audio in a preferred script wins over a less preferred one; Devanagari appears only when no romanized version exists. Whisper's own transcription of Hindi/Urdu audio is written in Devanagari (it can't write romanized Hindi).
 - **Playback:** both tracks play on one Web Audio clock, so they stay in sync through play, pause and seek.
 - **Waveforms:** drawn from precomputed peak data, so they appear instantly.
 - **Interrupted jobs:** if the server stops in the middle of a song, that song is marked as failed on the next start and shows a **Retry** button.
@@ -156,7 +158,7 @@ uv run python -m app.cli lyrics <youtube_video_id>
 backend/app/
   main.py          API routes, file serving for /media
   jobs.py          job queue, worker thread, progress tracking
-  search.py        YouTube search
+  search.py        YouTube Music song search
   db.py            SQLite access
   config.py        paths and settings
   cli.py           command-line processing

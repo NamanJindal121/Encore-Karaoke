@@ -10,7 +10,9 @@ export interface JobState {
 export interface SearchResult {
   id: string
   title: string
+  /** Artists, comma-separated */
   channel: string | null
+  album?: string | null
   duration: number | null
   thumbnail: string | null
   status: Status | null
@@ -40,8 +42,8 @@ export interface LyricLine {
 }
 
 export interface Lyrics {
-  /** lrclib-aligned: word timing from Whisper; lrclib: line timing only; whisper: auto-transcribed */
-  source: 'lrclib-aligned' | 'lrclib' | 'whisper' | 'none'
+  /** kugou: word timing from Kugou; lrclib-aligned: word timing from Whisper; lrclib: line timing only; whisper: auto-transcribed */
+  source: 'kugou' | 'lrclib-aligned' | 'lrclib' | 'whisper' | 'none'
   language?: string | null
   artist?: string | null
   track?: string | null

@@ -8,6 +8,7 @@ dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
     "yt-dlp",
+    "ytmusicapi",
     "numpy",
     "audio-separator[gpu]>=0.30; platform_machine == 'x86_64'",
     "torch>=2.5; platform_machine == 'x86_64'",

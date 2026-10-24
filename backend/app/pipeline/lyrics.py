@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import FFMPEG, WHISPER_MODEL
+from . import kugou
 
 log = logging.getLogger(__name__)
 
@@ -557,6 +558,37 @@ def edit_line(lyrics: dict, index: int, text: str) -> dict:
     return lyrics["lines"][index]
 
 
+# Kugou's timestamps run a little late against YouTube Music audio (-0.24 s to -0.39 s measured);
+# used when a song has too few clear line starts to measure its own offset.
+KUGOU_DEFAULT_SHIFT = -0.3
+
+
+def _calibrate_shift(lines: list[dict], active: np.ndarray) -> tuple[float, int]:
+    """Offset that lines Kugou's timing up with this audio: the median gap between each line that
+    follows a pause and the moment singing actually starts near it. Returns (shift seconds, samples)."""
+    quiet = int(0.3 * HZ)
+    onsets = np.array([i / HZ for i in range(quiet, len(active)) if active[i] and not active[i - quiet:i].any()])
+    deltas = []
+    for prev, line in zip([None, *lines[:-1]], lines):
+        if prev is not None and line["start"] - prev["end"] < 0.4:
+            continue  # only lines after a pause have a clear onset to compare against
+        near = onsets[np.abs(onsets - line["start"]) <= 1.0] if len(onsets) else onsets
+        if len(near):
+            deltas.append(float(near[np.argmin(np.abs(near - line["start"]))] - line["start"]))
+    if len(deltas) < 4:
+        return KUGOU_DEFAULT_SHIFT, len(deltas)
+    return round(float(np.median(deltas)), 2), len(deltas)
+
+
+def _shift(lines: list[dict], by: float) -> list[dict]:
+    move = lambda t: round(max(0.0, t + by), 3)  # noqa: E731
+    return [
+        {**line, "start": move(line["start"]), "end": move(line["end"]),
+         "words": [{**w, "start": move(w["start"]), "end": move(w["end"])} for w in line["words"]]}
+        for line in lines
+    ]
+
+
 def _tidy(lines: list[dict]) -> list[dict]:
     """End every line (and its words) before the next one starts."""
     for line, nxt in zip(lines, lines[1:]):
@@ -569,9 +601,22 @@ def _tidy(lines: list[dict]) -> list[dict]:
 
 
 def build(vocals: Path, title: str, channel: str | None, duration: float | None, info: dict | None = None) -> dict:
+    # 1. Kugou: word-timed lyrics for this exact recording. On a match Whisper never loads.
+    info = info or {}
+    track_artists = info.get("artists") or ([info["artist"]] if info.get("artist") else [])
+    artists = ", ".join(a for a in [channel, *track_artists] if a)
+    found = kugou.find(info.get("track") or title, artists, duration)
+    if found:
+        shift, samples = _calibrate_shift(found["lines"], _activity(_load_16k(vocals)))
+        log.info("Kugou timing shifted %+.2f s (%s)", shift,
+                 f"measured from {samples} line starts" if samples >= 4 else "default, too few line starts")
+        return {"source": "kugou", "language": None, "artist": found["artist"], "track": found["track"],
+                "lines": _tidy(_shift(found["lines"], shift))}
+
+    # 2. LRCLIB text, timed against the vocals with Whisper.
     hits: list[dict] = []
     try:
-        hits = find_lrclib(title, channel, duration, info)
+        hits = find_lrclib(title, channel, duration, info, limit=4)
     except Exception:  # noqa: BLE001 — network trouble shouldn't block Whisper
         log.exception("LRCLIB lookup failed")
     log.info("LRCLIB candidates for %r: %s", title, [f"{h['artistName']} – {h['trackName']}" for h in hits])
@@ -585,13 +630,28 @@ def build(vocals: Path, title: str, channel: str | None, duration: float | None,
         # Candidates come best-match first; a later one only wins if it fits this audio better
         # (e.g. the film version vs the album version of a song).
         best, best_rank, best_hit = None, (), None
-        # Prefer Devanagari/Latin versions over Arabic-script ones when LRCLIB has both.
-        hits.sort(key=lambda h: _majority_script(_text_lines(h)[1]) == "arabic")
+        # Script preference: Latin (incl. Hinglish) > Devanagari > Arabic. Any *usable* version in a
+        # preferred script beats every version in a less preferred one; Devanagari is only a fallback.
+        script_order = {"latin": 0, "devanagari": 1, "arabic": 2}
+
+        def script_of(hit: dict) -> int:
+            return script_order.get(_majority_script(_text_lines(hit)[1]), 1)
+
+        def usable(hit: dict, rank: tuple) -> bool:
+            """Timed against this audio well enough to show: same cut, or a different cut with
+            at least half its lines placed."""
+            total = len(_text_lines(hit)[0]) or 1
+            return bool(rank) and (rank[0] == 3 or (rank[0] == 2 and rank[2] >= 0.5 * total))
+
+        hits.sort(key=script_of)
         for hit in hits:
             lyrics, rank = _from_hit(model, vocals, audio, active, hit, duration)
-            if lyrics and rank > best_rank:
-                best, best_rank, best_hit = lyrics, rank, hit
-            if best_rank and best_rank[0] == 3:  # same cut as the video: can't do better
+            if not lyrics:
+                continue
+            key = (usable(hit, rank), -script_of(hit), *rank)
+            if key > best_rank:
+                best, best_rank, best_hit = lyrics, key, hit
+            if best_rank[0] and best_rank[2] == 3:  # usable and same cut in the best script: done
                 break
         if best:
             artist = ", ".join(dict.fromkeys(a.strip() for a in best_hit["artistName"].split(",")))  # "Adele, Adele"

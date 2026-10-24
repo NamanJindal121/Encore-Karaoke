@@ -4,7 +4,7 @@ import { ProgressRing } from './ProgressRing'
 import { useWorkerOnline, WAITING_LABEL } from '../workerStatus'
 
 interface Props {
-  item: Pick<SearchResult, 'id' | 'title' | 'channel' | 'duration' | 'thumbnail'> & { too_long?: boolean }
+  item: Pick<SearchResult, 'id' | 'title' | 'channel' | 'duration' | 'thumbnail' | 'album'> & { too_long?: boolean }
   job: JobState | null
   isCurrent: boolean
   onMake: () => void
@@ -76,7 +76,10 @@ export function ResultCard({ item, job, isCurrent, onMake, onPlay, onDelete }: P
         <h3 className="result__title" title={item.title}>
           {item.title}
         </h3>
-        <p className="result__channel">{item.channel ?? 'Unknown channel'}</p>
+        <p className="result__channel">
+          {item.channel ?? 'Unknown artist'}
+          {item.album && item.album !== item.title && <span className="result__album"> · {item.album}</span>}
+        </p>
         {status === 'error' && job?.error && (
           <p className="result__error">
             <AlertCircle size={13} /> {job.error}
