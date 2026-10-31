@@ -1,0 +1,43 @@
+# /etc/caddy/Caddyfile on the hosting server: the invite-link alternative to Caddyfile.example.
+# HTTPS (Let's Encrypt) is automatic. sslip.io turns the IP into a hostname
+# (203.0.113.10 -> 203-0-113-10.sslip.io), so no domain is needed.
+#
+# Instead of a password prompt, each device opens https://<host>/?key=INVITE_KEY once. That stores
+# a cookie lasting a year, renewed on every visit, so after that the plain URL just works.
+# Anyone with the link gets in, so share it like a password.
+#
+# Replace INVITE_KEY and COOKIE_VALUE with two different long random strings, e.g.
+#   openssl rand -base64 32 | tr '+/' '-_' | tr -d =
+# To revoke every device, change both and reload Caddy (sudo systemctl reload caddy).
+
+(encore_cookie) {
+	header Set-Cookie "encore_access=COOKIE_VALUE; Max-Age=31536000; Path=/; HttpOnly; Secure; SameSite=Lax"
+}
+
+203-0-113-10.sslip.io {  # your server IP with dashes
+	# The laptop's GPU worker authenticates with its own token, checked by the app.
+	@worker path /api/worker/*
+	handle @worker {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# The invite link stores the cookie, then redirects to drop the key from the address bar.
+	@invite query key=INVITE_KEY
+	handle @invite {
+		import encore_cookie
+		redir * / 302
+	}
+
+	@member header Cookie *encore_access=COOKIE_VALUE*
+	handle @member {
+		import encore_cookie
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Everyone else: no app, no songs, no API.
+	handle {
+		header Content-Type "text/html; charset=utf-8"
+		header Cache-Control "no-store"
+		respond `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Encore Karaoke</title><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#060A13;color:#cbd5e1;font:16px system-ui,sans-serif;text-align:center"><div><h1 style="color:#fff;font-size:1.4rem">Access required</h1><p>Open the invite link you were given to use Encore on this device.</p></div></body>` 401
+	}
+}

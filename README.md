@@ -67,6 +67,8 @@ The server never downloads from YouTube (cloud IPs get blocked) and needs no GPU
 
 **Server** (Ubuntu, set up once): the app lives in `~/encore` and runs as the systemd service in [`deploy/encore.service`](deploy/encore.service). `~/encore/server.env` holds `KARAOKE_ROLE=server` and `KARAOKE_WORKER_TOKEN`. Caddy ([`deploy/Caddyfile.example`](deploy/Caddyfile.example)) provides HTTPS via Let's Encrypt on an `sslip.io` hostname and a password for everything except the worker's token-checked `/api/worker/*` paths. Ports 80 and 443 must be open in both the cloud firewall and the server's own.
 
+**Invite link instead of a password:** [`deploy/Caddyfile.invite.example`](deploy/Caddyfile.invite.example) replaces the password prompt with a shared link (`https://<host>/?key=…`). Opening it once stores a cookie that lasts a year and is renewed on every visit, so after that each device opens the plain URL without a prompt. Visitors without the cookie see only an "Access required" page. Use it when guests' phones or a TV need to get in, for example with a QR code at a party. The trade-off: the link is a password anyone can forward, so revoking it means changing the key and the cookie value, which locks out every device until it gets the new link.
+
 **Deploying changes** from the laptop:
 
 ```bash
