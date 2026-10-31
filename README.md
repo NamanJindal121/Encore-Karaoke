@@ -81,6 +81,20 @@ The server never downloads from YouTube (cloud IPs get blocked) and needs no GPU
 ./scripts/worker.sh
 ```
 
+The worker is built to run all the time:
+- **Idle cost:** about 50 MB of RAM and no GPU. It checks the server every ~12 s and never touches the GPU itself.
+- **Jobs:** each one runs in a separate processing process that loads the models. That process stays for further jobs and exits after 5 minutes without one, which fully releases GPU memory.
+- **Pausing:** it waits while the local all-in-one app (`./scripts/start.sh`) is running, so the two never load the models at the same time.
+
+**Start with Windows:** `scripts/worker-service.sh` is the always-on launcher. It allows one instance only, restarts the worker if it exits, and logs to `~/.local/state/encore/worker.log` (the previous run is kept as `worker.log.1`). A hidden launcher in the Windows Startup folder runs it at login:
+
+```
+%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Encore Worker.vbs
+  CreateObject("WScript.Shell").Run "wsl.exe -d Ubuntu-24.04 --exec <repo>/scripts/worker-service.sh", 0, False
+```
+
+Delete that file to stop it starting automatically. To stop the running worker: `pkill -f worker-service.sh; pkill -f "app.worker"`.
+
 On x86 machines `uv sync` installs the GPU stack; on the ARM server it's skipped automatically, so the server install stays small.
 
 ## Using it

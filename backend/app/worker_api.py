@@ -17,8 +17,8 @@ from .config import WORKER_TOKEN
 
 # A claimed job with no word from its worker for this long goes back in the queue.
 STALE_AFTER_SEC = 180
-# The worker polls every few seconds; quieter than this means it's off.
-ONLINE_WITHIN_SEC = 20
+# The worker polls every ~12 s (some requests get dropped on the way); quieter than this means it's off.
+ONLINE_WITHIN_SEC = 45
 
 RESULT_FILES = ("vocals.m4a", "instrumental.m4a", "peaks.json", "lyrics.json")
 

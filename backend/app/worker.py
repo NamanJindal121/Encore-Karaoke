@@ -5,11 +5,19 @@
 Reads KARAOKE_SERVER_URL and KARAOKE_WORKER_TOKEN from the environment or backend/worker.env.
 Only makes outgoing requests, so it works from behind any home router. Downloads from YouTube
 happen here, on a home connection YouTube doesn't block.
+
+Built to run all the time with no cost while idle: this process only polls the server and never
+touches the GPU. Jobs run in a child process that loads the models, keeps them for further jobs,
+and exits after a few idle minutes, which is the only way to fully release GPU memory (PyTorch
+keeps the GPU initialised for the life of a process). It also stands aside while the local
+all-in-one app is running, since both loading the models would exhaust memory.
 """
 import http.client
 import json
 import logging
+import multiprocessing as mp
 import os
+import queue
 import shutil
 import threading
 import time
@@ -25,8 +33,11 @@ log = logging.getLogger("worker")
 
 ENV_FILE = Path(__file__).resolve().parents[1] / "worker.env"
 WORK_DIR = LIBRARY_DIR / "_remote"
-IDLE_POLL_SEC = 3
-OFFLINE_RETRY_SEC = 10
+IDLE_POLL_SEC = 12
+OFFLINE_RETRY_SEC = 15
+# The processing child exits (freeing GPU and RAM) after this long without a job.
+CHILD_IDLE_EXIT_SEC = int(os.environ.get("KARAOKE_WORKER_IDLE_EXIT", 300))
+LOCAL_APP_STATUS = "http://127.0.0.1:8000/api/status"
 # Some routes to the server drop a share of new connections; retry those quickly before giving up.
 QUICK_RETRY_DELAYS = (0.5, 1, 2)
 
@@ -143,21 +154,50 @@ def run_job(server: Server, kind: str, meta: dict):
         shutil.rmtree(out, ignore_errors=True)
 
 
+def _child(url: str, token: str, jobs_q, done_q):
+    """Processing process: loads models on demand, runs jobs, exits when idle to free the GPU."""
+    server = Server(url, token)
+    while True:
+        try:
+            kind, meta = jobs_q.get(timeout=CHILD_IDLE_EXIT_SEC)
+        except queue.Empty:
+            log.info("No jobs for %d s; releasing GPU and memory", CHILD_IDLE_EXIT_SEC)
+            return
+        run_job(server, kind, meta)
+        done_q.put(meta["id"])
+
+
+def _local_app_running() -> bool:
+    """Is the all-in-one app (scripts/start.sh) up? It loads its own models."""
+    try:
+        with urllib.request.urlopen(LOCAL_APP_STATUS, timeout=1) as r:
+            return json.load(r).get("role") == "all"
+    except Exception:  # noqa: BLE001 — not running
+        return False
+
+
 def main():
     _load_env()
     url, token = os.environ.get("KARAOKE_SERVER_URL"), os.environ.get("KARAOKE_WORKER_TOKEN")
     if not url or not token:
         raise SystemExit(f"Set KARAOKE_SERVER_URL and KARAOKE_WORKER_TOKEN (environment or {ENV_FILE})")
     server = Server(url, token)
-
-    from .pipeline import separate
-
-    # Load the separation model now, so the first job doesn't wait for it.
-    threading.Thread(target=separate.warmup, name="model-warmup", daemon=True).start()
+    ctx = mp.get_context("spawn")  # a fresh interpreter: nothing GPU-related leaks into this process
+    child = jobs_q = done_q = None
 
     log.info("Worker started; taking jobs from %s", server.url)
-    online = None
+    online = paused = None
     while True:
+        if _local_app_running():
+            if not paused:
+                log.info("Local app is running; pausing until it stops")
+            paused = True
+            time.sleep(IDLE_POLL_SEC)
+            continue
+        if paused:
+            log.info("Local app stopped; resuming")
+        paused = False
+
         try:
             status, body = server.request("POST", "/api/worker/claim", {})
         except Exception as e:  # noqa: BLE001 — server down or no network: keep trying
@@ -172,8 +212,29 @@ def main():
         if status == 204:
             time.sleep(IDLE_POLL_SEC)
             continue
+
         job = json.loads(body)
-        run_job(server, job["kind"], job["song"])
+        kind, meta = job["kind"], job["song"]
+        if child is None or not child.is_alive():
+            log.info("Starting processing process (loads models)")
+            jobs_q, done_q = ctx.Queue(), ctx.Queue()
+            child = ctx.Process(target=_child, args=(server.url, server.token, jobs_q, done_q),
+                                name="encore-processing", daemon=True)
+            child.start()
+        jobs_q.put((kind, meta))
+        while True:  # wait for this job; the child reports progress to the server itself
+            try:
+                done_q.get(timeout=2)
+                break
+            except queue.Empty:
+                if not child.is_alive():
+                    log.error("[%s] processing process died (exit %s)", meta["id"], child.exitcode)
+                    try:
+                        _finish(server, meta["id"], kind, ok=False,
+                                error="The laptop's processing crashed (out of memory?). Retry to try again.")
+                    except Exception:  # noqa: BLE001 — the server requeues it once it goes stale
+                        log.exception("[%s] couldn't report the crash", meta["id"])
+                    break
 
 
 if __name__ == "__main__":
