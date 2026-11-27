@@ -4,10 +4,11 @@
 #   scripts/deploy.sh            # code + built frontend
 #   scripts/deploy.sh --library  # also copy library/ and library.db (first deploy, or to re-sync)
 #
-# Server: the SSH host "oci" (see ~/.ssh/config), app in ~/encore, systemd service "encore".
+# Server: the SSH host "encore-server" (an alias in ~/.ssh/config; or set DEPLOY_HOST=user@host),
+# app in ~/encore, systemd service "encore".
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${DEPLOY_HOST:-oci}"
+HOST="${DEPLOY_HOST:-encore-server}"
 
 echo "→ Building frontend"
 (cd "$ROOT/frontend" && npm run build --silent)

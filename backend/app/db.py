@@ -111,10 +111,23 @@ def set_status(song_id: str, status: str, error: str | None = None):
         )
 
 
-def touch(song_id: str):
-    """Mark a job as alive (a worker reported progress)."""
+def set_status_if(song_id: str, expected: str, status: str, updated_at: float) -> bool:
+    """Change status only if the row is still exactly as we last left it (same status and updated_at).
+
+    The server's own download and a worker's claim both use 'downloading'; if a worker claimed the song
+    in the meantime (after a stale requeue), its claim changed updated_at and this does nothing."""
     with connect() as conn:
-        conn.execute("UPDATE songs SET updated_at=? WHERE id=?", (time.time(), song_id))
+        cur = conn.execute("UPDATE songs SET status=?, error=NULL, updated_at=? WHERE id=? AND status=? AND updated_at=?",
+                           (status, time.time(), song_id, expected, updated_at))
+        return cur.rowcount == 1
+
+
+def touch(song_id: str) -> float:
+    """Mark a job as alive (a worker reported progress). Returns the timestamp written."""
+    now = time.time()
+    with connect() as conn:
+        conn.execute("UPDATE songs SET updated_at=? WHERE id=?", (now, song_id))
+    return now
 
 
 def set_lyrics_pending(song_id: str, pending: bool):

@@ -8,7 +8,8 @@
 # Nothing is ever deleted.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-HOST="${DEPLOY_HOST:-oci}"
+# Server: the SSH host "encore-server" (an alias in ~/.ssh/config; or set DEPLOY_HOST=user@host).
+HOST="${DEPLOY_HOST:-encore-server}"
 REMOTE=encore
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

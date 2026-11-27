@@ -91,8 +91,8 @@ The worker is built to run all the time:
 **Start with Windows:** `scripts/worker-service.sh` is the always-on launcher. It allows one instance only, restarts the worker if it exits, and logs to `~/.local/state/encore/worker.log` (the previous run is kept as `worker.log.1`). A hidden launcher in the Windows Startup folder runs it at login:
 
 ```
-%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Encore Worker.vbs
-  CreateObject("WScript.Shell").Run "wsl.exe -d Ubuntu-24.04 --exec <repo>/scripts/worker-service.sh", 0, False
+%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Encore Worker.vbs   (<distro>: see `wsl -l`)
+  CreateObject("WScript.Shell").Run "wsl.exe -d <distro> --exec <repo>/scripts/worker-service.sh", 0, False
 ```
 
 Delete that file to stop it starting automatically. To stop the running worker: `pkill -f worker-service.sh; pkill -f "app.worker"`.

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import db
-from .config import LIBRARY_DIR, ROLE
+from .config import LIBRARY_DIR, ROLE, SERVER_DOWNLOAD
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +81,14 @@ def enqueue(meta: dict) -> dict:
         return get_state(meta["id"])
     if existing and existing["status"] == "ready" and (song_dir(meta["id"]) / "peaks.json").exists():
         return get_state(meta["id"])
+    if SERVER_DOWNLOAD:
+        from . import fetch
+
+        # The server fetches the audio first; the row becomes 'queued' (claimable) when that's done.
+        db.upsert({**meta, "status": "downloading"})
+        _update(meta["id"], "downloading", 0.0, persist=False)
+        fetch.submit(meta["id"])
+        return get_state(meta["id"])
     db.upsert({**meta, "status": "queued"})
     _update(meta["id"], "queued")
     if ROLE == "all":
@@ -151,10 +159,16 @@ def run_song(meta: dict, out: Path, report: Report):
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
 
-    report("downloading", 0.0)
-    wav, info = download.download_audio(song_id, out, lambda p: report("downloading", p))
-    info = info or {}
-    log.info("[%s] downloaded in %.1fs", song_id, time.time() - t0)
+    source = meta.get("_source_path")
+    if source:  # already downloaded by the server
+        wav, info = download.to_wav(Path(source), out), meta.get("_source_info") or {}
+        Path(source).unlink(missing_ok=True)
+        log.info("[%s] using the server's download (%.1fs)", song_id, time.time() - t0)
+    else:
+        report("downloading", 0.0)
+        wav, info = download.download_audio(song_id, out, lambda p: report("downloading", p))
+        info = info or {}
+        log.info("[%s] downloaded in %.1fs", song_id, time.time() - t0)
 
     audio_sec = float(info.get("duration") or 240)
     stop = _estimate(report, "separating", audio_sec, _sep_rate)
@@ -215,5 +229,8 @@ def start_worker():
 
 
 def remove(song_id: str):
+    from . import fetch
+
     shutil.rmtree(song_dir(song_id), ignore_errors=True)
+    fetch.remove_source(song_id)  # a server download that was never processed
     db.delete(song_id)

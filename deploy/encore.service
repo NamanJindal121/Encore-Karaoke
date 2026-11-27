@@ -1,4 +1,5 @@
 # systemd unit for the hosted server: /etc/systemd/system/encore.service
+# Replace YOUR_USER with the account that owns ~/encore.
 # Listens on localhost only; Caddy (deploy/Caddyfile.example) puts HTTPS and a password in front.
 [Unit]
 Description=Encore karaoke server
@@ -6,10 +7,10 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-User=nougatjam
-WorkingDirectory=/home/nougatjam/encore/backend
-EnvironmentFile=/home/nougatjam/encore/server.env
-ExecStart=/home/nougatjam/encore/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/encore/backend
+EnvironmentFile=/home/YOUR_USER/encore/server.env
+ExecStart=/home/YOUR_USER/encore/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers
 Restart=always
 RestartSec=3
 

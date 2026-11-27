@@ -11,7 +11,7 @@
 	# Hash a new password with: caddy hash-password --plaintext 'your-password'
 	handle {
 		basicauth {
-			naman HASH_GOES_HERE
+			encore HASH_GOES_HERE
 		}
 		reverse_proxy 127.0.0.1:8000
 	}

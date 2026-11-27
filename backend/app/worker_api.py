@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from . import db, jobs
+from . import db, fetch, jobs
 from .config import WORKER_TOKEN
 
 # A claimed job with no word from its worker for this long goes back in the queue.
@@ -51,7 +51,11 @@ def claim():
     else:
         jobs._update(song["id"], "lyrics", 0.0, persist=False)
     meta = {k: song[k] for k in ("id", "title", "channel", "duration", "thumbnail")}
-    return {"kind": kind, "song": meta}
+    result = {"kind": kind, "song": meta}
+    src = fetch.source_file(song["id"]) if kind == "song" else None
+    if src:  # the server already downloaded the audio: the worker fetches it from /source
+        result["source"] = {"name": src.name, "size": src.stat().st_size, "info": fetch.source_info(song["id"])}
+    return result
 
 
 class Progress(BaseModel):
@@ -77,6 +81,14 @@ def vocals(song_id: str):
     if not path.exists():
         raise HTTPException(404, "No vocals for this song")
     return FileResponse(path)
+
+
+@router.get("/jobs/{song_id}/source")
+def source(song_id: str):
+    path = fetch.source_file(song_id)
+    if not path:
+        raise HTTPException(404, "The server has no download for this song")
+    return FileResponse(path, filename=path.name)
 
 
 @router.put("/jobs/{song_id}/files/{name}")
@@ -114,6 +126,7 @@ def finish(song_id: str, f: Finish):
             jobs._update(song_id, "error", 0.0, f"Worker didn't upload {', '.join(missing)}")
         else:
             jobs._update(song_id, "ready", 1.0)
+            fetch.remove_source(song_id)  # the stems replace it
     else:
         jobs._update(song_id, "error", 0.0, (f.error or "Processing failed")[:300])
     jobs.clear_state(song_id)

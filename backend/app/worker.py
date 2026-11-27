@@ -119,6 +119,22 @@ def _upload(server: Server, song_id: str, path: Path):
     server.retrying("PUT", f"/api/worker/jobs/{song_id}/files/{path.name}", body=path.read_bytes(), timeout=300)
 
 
+def _fetch_source(server: Server, song_id: str, source: dict, out: Path, report: "Reporter") -> dict:
+    """Get the audio the server already downloaded. On any problem return {} and the pipeline
+    downloads from YouTube itself, as it always did."""
+    try:
+        report("downloading", 0.0)
+        _, data = server.retrying("GET", f"/api/worker/jobs/{song_id}/source", timeout=300)
+        path = out / Path(source["name"]).name
+        path.write_bytes(data)
+        report("downloading", 1.0)
+        log.info("[%s] fetched the server's download (%d KB)", song_id, len(data) // 1024)
+        return {"_source_path": str(path), "_source_info": source.get("info") or {}}
+    except Exception as e:  # noqa: BLE001
+        log.warning("[%s] couldn't fetch the server's download (%s); downloading from YouTube", song_id, e)
+        return {}
+
+
 def _finish(server: Server, song_id: str, kind: str, ok: bool, error: str | None = None):
     server.retrying("POST", f"/api/worker/jobs/{song_id}/finish", {"kind": kind, "ok": ok, "error": error})
 
@@ -132,6 +148,9 @@ def run_job(server: Server, kind: str, meta: dict):
     try:
         if kind == "song":
             log.info("[%s] processing %r", song_id, meta["title"])
+            source = meta.pop("_source", None)
+            if source:
+                meta.update(_fetch_source(server, song_id, source, out, report))
             jobs.run_song(meta, out, report)
             for name in ("vocals.m4a", "instrumental.m4a", "peaks.json", "lyrics.json"):
                 _upload(server, song_id, out / name)
@@ -215,6 +234,8 @@ def main():
 
         job = json.loads(body)
         kind, meta = job["kind"], job["song"]
+        if job.get("source"):
+            meta["_source"] = job["source"]
         if child is None or not child.is_alive():
             log.info("Starting processing process (loads models)")
             jobs_q, done_q = ctx.Queue(), ctx.Queue()
