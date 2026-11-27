@@ -12,8 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ..config import FFMPEG, WHISPER_MODEL
-from . import kugou
+from ..config import FFMPEG, LYRICS_ROMANIZE, WHISPER_MODEL
+from . import kugou, romanize
 
 log = logging.getLogger(__name__)
 
@@ -335,6 +335,27 @@ def _is_junk(text: list[str]) -> bool:
     return sum(sc != majority for sc in scripts) / len(scripts) > 0.1
 
 
+# Everyday words that make up a large share of any English text but are rare in romanized Hindi, and the
+# reverse. Hinglish lyrics run at most ~0.1 English by this count; English translations ~0.4.
+_EN_WORDS = set("the you i my me your and to of in is it be will can how without what when not this that "
+                "with for are was don't i'm it's you're can't won't who would there".split())
+_HI_WORDS = set("hai hain ke ki ka ko mein tu tum na se ho kya dil yeh ye woh wo jo hum mera meri tera teri "
+                "bin kahin nahi nahin kar jaana tujhe mujhe kaise kabhi".split())
+
+
+def _is_translation(text: list[str], audio_lang: str) -> bool:
+    """Latin-script lyrics that read as English, for vocals sung in a non-Latin-script language:
+    a translation, not the words being sung (romanized Hindi would read as Hindi)."""
+    if audio_lang not in _NON_LATIN_LANGS or _majority_script(text) != "latin":
+        return False
+    words = re.findall(r"[a-z']+", " ".join(text).lower())
+    if len(words) < 20:
+        return False
+    en = sum(w in _EN_WORDS for w in words) / len(words)
+    hi = sum(w in _HI_WORDS for w in words) / len(words)
+    return en >= 0.2 and en > 3 * hi
+
+
 # Languages Whisper writes in a non-Latin script. Romanized lyrics for them (e.g. Hinglish) are aligned in
 # English mode, which handles Latin-script tokens far better; lines it still can't place use vocal activity.
 _NON_LATIN_LANGS = {"hi", "ur", "pa", "bn", "mr", "gu", "ta", "te", "kn", "ml", "ne", "si", "ar", "fa",
@@ -502,7 +523,7 @@ def _anchored(lrc_lines: list[dict], segments: list, active: np.ndarray, audio_s
 
 
 def _from_hit(model, vocals: Path, audio: np.ndarray, active: np.ndarray, hit: dict,
-              duration: float | None) -> tuple[dict | None, tuple]:
+              duration: float | None, audio_lang: str) -> tuple[dict | None, tuple]:
     """Time one LRCLIB record against this audio. Returns (lyrics, rank); higher ranks fit better.
 
     rank = (kind, anchors, lines): kind 3 = same cut as the video, 2 = different cut mapped via
@@ -513,7 +534,7 @@ def _from_hit(model, vocals: Path, audio: np.ndarray, active: np.ndarray, hit: d
         log.info("Skipping %s – %s: %s", hit["artistName"], hit["trackName"], "junk text" if text else "empty")
         return None, ()
     audio_sec = len(audio) / 16000
-    spoken = _language_hint("\n".join(text)) or _detect_language(model, audio)
+    spoken = _language_hint("\n".join(text)) or audio_lang
     lang = "en" if _majority_script(text) == "latin" and spoken in _NON_LATIN_LANGS else spoken
     label = f"{hit['artistName']} – {hit['trackName']}"
     base = {"source": "lrclib-aligned", "language": spoken}
@@ -601,6 +622,15 @@ def _tidy(lines: list[dict]) -> list[dict]:
 
 
 def build(vocals: Path, title: str, channel: str | None, duration: float | None, info: dict | None = None) -> dict:
+    out = _build(vocals, title, channel, duration, info)
+    # Devanagari is hard to sing from for most people; show it in Latin letters unless asked not to.
+    if LYRICS_ROMANIZE and any(romanize.has_devanagari(line["text"]) for line in out["lines"]):
+        out = {**out, "lines": romanize.lyrics(out["lines"]), "romanized": "devanagari"}
+        log.info("Romanized Devanagari lyrics to Hinglish")
+    return out
+
+
+def _build(vocals: Path, title: str, channel: str | None, duration: float | None, info: dict | None) -> dict:
     # 1. Kugou: word-timed lyrics for this exact recording. On a match Whisper never loads.
     info = info or {}
     track_artists = info.get("artists") or ([info["artist"]] if info.get("artist") else [])
@@ -627,6 +657,15 @@ def build(vocals: Path, title: str, channel: str | None, duration: float | None,
 
     with _lock:
         model = _get_model()
+        # Spoken Hindi and Urdu are nearly identical; Whisper's guess between them only picks the script.
+        audio_lang = _detect_language(model, audio)
+        # LRCLIB has many English *translations* of Hindi songs filed under the original title, timed
+        # to the real song. Their Latin script would otherwise pass them off as Hinglish.
+        kept = [h for h in hits if not _is_translation(_text_lines(h)[1], audio_lang)]
+        for h in hits:
+            if h not in kept:
+                log.info("Skipping %s – %s: English translation of %s vocals", h["artistName"], h["trackName"], audio_lang)
+        hits = kept
         # Candidates come best-match first; a later one only wins if it fits this audio better
         # (e.g. the film version vs the album version of a song).
         best, best_rank, best_hit = None, (), None
@@ -645,7 +684,7 @@ def build(vocals: Path, title: str, channel: str | None, duration: float | None,
 
         hits.sort(key=script_of)
         for hit in hits:
-            lyrics, rank = _from_hit(model, vocals, audio, active, hit, duration)
+            lyrics, rank = _from_hit(model, vocals, audio, active, hit, duration, audio_lang)
             if not lyrics:
                 continue
             key = (usable(hit, rank), -script_of(hit), *rank)
@@ -657,10 +696,8 @@ def build(vocals: Path, title: str, channel: str | None, duration: float | None,
             artist = ", ".join(dict.fromkeys(a.strip() for a in best_hit["artistName"].split(",")))  # "Adele, Adele"
             return {**best, "artist": artist, "track": best_hit["trackName"], "lines": _tidy(best["lines"])}
 
-        # Spoken Hindi and Urdu are nearly identical; Whisper's guess between them only picks the script.
-        spoken = _detect_language(model, audio)
         result = model.transcribe(audio, vad=True, word_timestamps=True,
-                                  language="hi" if spoken in ("hi", "ur") else spoken)
+                                  language="hi" if audio_lang in ("hi", "ur") else audio_lang)
         lines = _clean_transcript(_merge_fragments(_to_lines(result, filter_bad=False)))
         if lines:
             return {"source": "whisper", "language": result.language, "artist": None, "track": None, "lines": lines}

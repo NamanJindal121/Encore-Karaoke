@@ -133,10 +133,11 @@ Browser (React + Vite) ──/api, /media──> FastAPI (:8000)
   - **Kugou first.** [Kugou](https://www.kugou.com) lyrics (KRC format) carry timing for every word. They're used only when Kugou has this exact recording: same song, a shared artist, length within ±2 s. Kugou's timestamps run slightly late, so each song is shifted by an offset measured from where singing actually starts in the separated vocals (typically −0.2 to −0.4 s). No Whisper is needed, so lyrics take a couple of seconds.
   - Otherwise, the lyrics text comes from [LRCLIB](https://lrclib.net), a free synced-lyrics database. The backend searches it with each part of the video title (YouTube titles like "Song - Movie | Actor | Singer" vary a lot), then scores matches by track name, artist and duration.
   - Entries with scraped junk (lines in a different script from the rest) are skipped.
+  - English translations are skipped too. LRCLIB holds many translations of Hindi songs, filed under the original title and timed to the real song. A Latin-script entry that reads as English (judged by everyday English words like "you" and "the" against Hinglish ones like "hai" and "ke") is dropped when Whisper hears the vocals in Hindi, Urdu or another language written in a non-Latin script.
   - **Same cut as the video** (LRCLIB's duration matches within 3 s): LRCLIB's line timings are used as they are, and no line is dropped. [Whisper](https://github.com/SYSTRAN/faster-whisper) large-v3, through [stable-ts](https://github.com/jianfch/stable-ts), times the words of each line inside that line's own short audio window, so it can't drift into another verse. When Whisper can't place a line, for example romanized Hindi, its words are spread across the moments the separated vocals are actually singing.
   - **Different cut** (video edits, album vs film versions): the whole lyric is aligned once. Lines Whisper is confident about become anchors, runs of anchors with the same time shift become stretches, and the other lines are placed with their stretch's shift. Lines inside a section cut from the video are dropped.
   - If LRCLIB has nothing, Whisper transcribes the vocals itself, and the panel labels the result **Auto-transcribed**.
-  - Script preference: romanized (Hinglish/Latin) versions are preferred, then Devanagari, then Arabic script. Any version that lines up with the audio in a preferred script wins over a less preferred one; Devanagari appears only when no romanized version exists. Whisper's own transcription of Hindi/Urdu audio is written in Devanagari (it can't write romanized Hindi).
+  - Script preference: romanized (Hinglish/Latin) versions are preferred, then Devanagari, then Arabic script. Any version that lines up with the audio in a preferred script wins over a less preferred one; When the best version is in Devanagari (no romanized one exists, or Whisper transcribed the song, which it does in Devanagari), the words are converted to Hinglish for display, e.g. "तू जो नज़रों के सामने" → "Tu jo nazron ke saamne". The conversion is rule-based (`pipeline/romanize.py`). It drops the inherent "a" the way speech does (कल → kal, नज़रों → nazron), but some compound words come out slightly off. Timing is unaffected, since alignment runs on the original Devanagari. Set `KARAOKE_LYRICS_ROMANIZE=0` to keep Devanagari.
 - **Playback:** both tracks play on one Web Audio clock, so they stay in sync through play, pause and seek.
 - **Waveforms:** drawn from precomputed peak data, so they appear instantly.
 - **Interrupted jobs:** if the server stops in the middle of a song, that song is marked as failed on the next start and shows a **Retry** button.
@@ -157,6 +158,7 @@ All settings are optional environment variables for the backend:
 | `KARAOKE_SERVER_DOWNLOAD` | `0` | Server role only: `1` downloads songs on the server, and the worker fetches them from there (see Hosting) |
 | `KARAOKE_YTDLP_PROXY` | none | Proxy for all YouTube downloads, e.g. `http://127.0.0.1:40000` |
 | `KARAOKE_INCOMING_DIR` | `./incoming` | Where server downloads wait for the worker |
+| `KARAOKE_LYRICS_ROMANIZE` | `1` | Show Devanagari lyrics in Latin letters (Hinglish); `0` keeps Devanagari. Set it where lyrics are made: on the worker when hosting. |
 
 ## Command-line processing
 
@@ -183,7 +185,7 @@ backend/app/
   db.py            SQLite access
   config.py        paths and settings
   cli.py           command-line processing
-  pipeline/        download.py, separate.py, encode.py, peaks.py, lyrics.py
+  pipeline/        download.py, separate.py, encode.py, peaks.py, lyrics.py, kugou.py, romanize.py
 frontend/src/
   App.tsx          tabs, search, library, job tracking
   audio/engine.ts  two-track Web Audio engine

@@ -22,6 +22,8 @@ SEPARATOR_MODEL = os.environ.get("KARAOKE_MODEL", "model_bs_roformer_ep_317_sdr_
 SEPARATOR_OVERLAP = int(os.environ.get("KARAOKE_OVERLAP", 2))  # model default is 4; 2 is ~2x faster, ~0.1 dB SDR
 WHISPER_MODEL = os.environ.get("KARAOKE_WHISPER_MODEL", "large-v3")
 MAX_DURATION_SEC = int(os.environ.get("KARAOKE_MAX_DURATION", 15 * 60))
+# Show Devanagari lyrics in Latin letters (Hinglish). 0 keeps the original script.
+LYRICS_ROMANIZE = os.environ.get("KARAOKE_LYRICS_ROMANIZE", "1") == "1"
 # Proxy for YouTube requests, e.g. http://127.0.0.1:40000 (Cloudflare WARP in proxy mode). Cloud servers
 # get YouTube's "confirm you're not a bot" wall; this routes just yt-dlp around it.
 YTDLP_PROXY = os.environ.get("KARAOKE_YTDLP_PROXY") or None
