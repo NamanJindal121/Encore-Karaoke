@@ -135,17 +135,19 @@ def set_lyrics_pending(song_id: str, pending: bool):
         conn.execute("UPDATE songs SET lyrics_pending=?, lyrics_claimed_at=NULL WHERE id=?", (int(pending), song_id))
 
 
-def claim_job(stale_after: float) -> tuple[str, dict] | None:
+def claim_job(stale_after: float, keep: tuple[str, ...] = ()) -> tuple[str, dict] | None:
     """Atomically hand the oldest waiting job to a worker: ("song" | "lyrics", song row).
 
     Jobs a worker claimed but stopped reporting on (laptop asleep, crash) for stale_after
-    seconds go back in the queue first.
+    seconds go back in the queue first, except the songs in `keep` (the server's own downloads,
+    which can sit quietly in its queue behind other songs).
     """
     now = time.time()
     with connect() as conn:
         conn.execute(
-            f"UPDATE songs SET status='queued' WHERE status IN ({','.join('?' * len(IN_FLIGHT))}) AND updated_at < ?",
-            (*IN_FLIGHT, now - stale_after),
+            f"UPDATE songs SET status='queued' WHERE status IN ({','.join('?' * len(IN_FLIGHT))}) AND updated_at < ?"
+            f" AND id NOT IN ({','.join('?' * len(keep))})",
+            (*IN_FLIGHT, now - stale_after, *keep),
         )
         conn.execute(
             "UPDATE songs SET lyrics_pending=1 WHERE lyrics_pending=2 AND lyrics_claimed_at < ?",

@@ -42,7 +42,7 @@ router = APIRouter(prefix="/api/worker", dependencies=[Depends(_auth)])
 
 @router.post("/claim")
 def claim():
-    job = db.claim_job(STALE_AFTER_SEC)
+    job = db.claim_job(STALE_AFTER_SEC, keep=fetch.in_progress())
     if not job:
         return Response(status_code=204)
     kind, song = job

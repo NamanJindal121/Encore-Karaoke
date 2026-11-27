@@ -63,7 +63,9 @@ Laptop ────────────────────────�
                                        separation and lyrics on the GPU
 ```
 
-The server never downloads from YouTube (cloud IPs get blocked) and needs no GPU. Songs requested while the laptop is off wait in the queue; the app shows **Waiting for laptop** until the worker connects. A job the worker stops reporting on for 3 minutes goes back in the queue.
+The server needs no GPU. By default it doesn't download from YouTube either, since cloud IPs get YouTube's bot check, so the worker does the downloading. Songs requested while the laptop is off wait in the queue; the app shows **Waiting for laptop** until the worker connects. A job the worker stops reporting on for 3 minutes goes back in the queue.
+
+**Optional: download on the server.** With `KARAOKE_SERVER_DOWNLOAD=1` in `server.env`, the server downloads each song's audio as soon as it's added, even while the laptop is off. The worker then fetches that file from the server and only does the GPU work. To get past the bot check, point `KARAOKE_YTDLP_PROXY` at a proxy that YouTube accepts, for example [Cloudflare WARP](https://developers.cloudflare.com/warp-client/) in proxy mode (`http://127.0.0.1:40000`). Downloads wait in `incoming/` until the worker has uploaded the finished tracks. If the server's download fails, the worker downloads the song itself as usual.
 
 **Server** (Ubuntu, set up once): the app lives in `~/encore` and runs as the systemd service in [`deploy/encore.service`](deploy/encore.service). `~/encore/server.env` holds `KARAOKE_ROLE=server` and `KARAOKE_WORKER_TOKEN`. Caddy ([`deploy/Caddyfile.example`](deploy/Caddyfile.example)) provides HTTPS via Let's Encrypt on an `sslip.io` hostname and a password for everything except the worker's token-checked `/api/worker/*` paths. Ports 80 and 443 must be open in both the cloud firewall and the server's own.
 
@@ -152,6 +154,9 @@ All settings are optional environment variables for the backend:
 | `KARAOKE_OVERLAP` | `2` | Chunk overlap. The model's own default is 4: about 2× slower for a barely audible gain (~0.1 dB SDR). |
 | `KARAOKE_WHISPER_MODEL` | `large-v3` | Whisper model used for lyrics timing and transcription |
 | `KARAOKE_MAX_DURATION` | `900` | Longest video allowed, in seconds |
+| `KARAOKE_SERVER_DOWNLOAD` | `0` | Server role only: `1` downloads songs on the server, and the worker fetches them from there (see Hosting) |
+| `KARAOKE_YTDLP_PROXY` | none | Proxy for all YouTube downloads, e.g. `http://127.0.0.1:40000` |
+| `KARAOKE_INCOMING_DIR` | `./incoming` | Where server downloads wait for the worker |
 
 ## Command-line processing
 

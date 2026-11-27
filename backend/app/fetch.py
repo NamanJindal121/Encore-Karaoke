@@ -25,6 +25,12 @@ log = logging.getLogger(__name__)
 _queue: "queue.Queue[str]" = queue.Queue()
 _started = False
 _start_lock = threading.Lock()
+# Songs this downloader is responsible for (waiting or downloading): {song_id: time submitted}.
+# The worker's claim leaves these alone even when they've been quiet for a while.
+_pending: dict[str, float] = {}
+_pending_lock = threading.Lock()
+# Past this, a song the server still hasn't finished is fair game for the worker (a stuck download).
+MAX_PENDING_SEC = 15 * 60
 # yt-dlp info the lyrics search uses. Not "source.json": source.* is the audio file.
 INFO_FILE = "source_info.json"
 # How often to mark a download as alive (the claim logic requeues rows quiet for 180 s).
@@ -54,7 +60,27 @@ def remove_source(song_id: str):
 
 def submit(song_id: str):
     _ensure_started()
+    with _pending_lock:
+        _pending[song_id] = time.time()
     _queue.put(song_id)
+
+
+def in_progress() -> tuple[str, ...]:
+    """Songs the server is still downloading or about to, for the worker's claim to leave alone."""
+    cutoff = time.time() - MAX_PENDING_SEC
+    with _pending_lock:
+        return tuple(s for s, t in _pending.items() if t > cutoff)
+
+
+def resume():
+    """At startup: queued songs the server never got to download (it restarted with them waiting)
+    go back to the downloader. Each is taken only if a worker hasn't claimed it in the meantime."""
+    for song in db.list_all():
+        if song["status"] == "queued" and source_file(song["id"]) is None:
+            if db.set_status_if(song["id"], "queued", "downloading", song["updated_at"]):
+                jobs._update(song["id"], "downloading", 0.0, persist=False)
+                submit(song["id"])
+                log.info("[%s] resuming the server download", song["id"])
 
 
 def _ensure_started():
@@ -73,6 +99,8 @@ def _loop():
         except Exception:  # noqa: BLE001 — never let one song stop the downloader
             log.exception("[%s] server download crashed", song_id)
         finally:
+            with _pending_lock:
+                _pending.pop(song_id, None)
             _queue.task_done()
 
 
@@ -105,5 +133,10 @@ def _fetch(song_id: str):
 
     if db.set_status_if(song_id, "downloading", "queued", stamp):
         jobs._update(song_id, "queued", 0.0, persist=False)
-    else:
-        log.info("[%s] a worker already took this song; leaving it alone", song_id)
+        return
+    log.info("[%s] a worker already took this song; leaving it alone", song_id)
+    song = db.get(song_id)
+    if not song or song["status"] == "ready":
+        # The worker finished (or the song was deleted) before this download did. Nobody will ask for
+        # this copy, and the finish/delete that would normally remove it has already happened.
+        remove_source(song_id)

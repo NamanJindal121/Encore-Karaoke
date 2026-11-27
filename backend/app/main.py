@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from . import db, jobs, search, worker_api
 from .pipeline import lyrics
-from .config import LIBRARY_DIR, MAX_DURATION_SEC, ROLE, STATIC_DIR
+from .config import LIBRARY_DIR, MAX_DURATION_SEC, ROLE, SERVER_DOWNLOAD, STATIC_DIR
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -21,6 +21,10 @@ async def lifespan(_: FastAPI):
     db.init(ROLE)
     if ROLE == "all":
         jobs.start_worker()
+    if SERVER_DOWNLOAD:
+        from . import fetch
+
+        fetch.resume()
     yield
 
 
